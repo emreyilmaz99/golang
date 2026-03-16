@@ -28,6 +28,16 @@ func NewAuthHandler(db *gorm.DB) *AuthHandler {
 // Body: {"username": "test1"}
 // Response: {"username": "test1", "token": "token-test1-xxx"}
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	// CORS preflight — tarayıcı POST'tan önce OPTIONS gönderir
+	// Laravel'de config/cors.php bunu otomatik halleder
+	if r.Method == http.MethodOptions {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
 	if r.Method != http.MethodPost {
 		jsonResp(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
 		return
@@ -75,6 +85,14 @@ func (h *AuthHandler) ValidateToken(token string) *model.ChatUser {
 // Me — Token ile kullanıcı bilgisi
 // Laravel karşılığı: Route::get('/user', fn() => auth()->user())->middleware('auth:sanctum')
 func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
 	token := r.Header.Get("Authorization")
 	if token == "" {
 		token = r.URL.Query().Get("token")
