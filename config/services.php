@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    // Go API servisi
+    'go_api' => [
+        'url' => env('GO_API_URL', 'http://localhost:8080'),
+    ],
+
 ];
