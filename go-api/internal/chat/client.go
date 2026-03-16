@@ -9,49 +9,44 @@ import (
 	"gorm.io/gorm"
 )
 
-// Laravel karşılığı: Broadcasting Channel + Event Listener
-// Laravel'de her kullanıcı Pusher/Soketi üzerinden bağlanır
-// Go'da her kullanıcı bir goroutine (hafif thread) ile yönetilir
-//
-// Laravel: Echo.channel('chat').listen('MessageSent', callback)
-// Go:      Her Client bir goroutine'de okur + yazar
-
 const (
-	writeWait      = 10 * time.Second    // Yazma timeout
-	pongWait       = 60 * time.Second    // Pong bekleme süresi
-	pingPeriod     = (pongWait * 9) / 10 // Ping gönderme aralığı
-	maxMessageSize = 1024                // Max mesaj boyutu (byte)
+	writeWait      = 10 * time.Second
+	pongWait       = 60 * time.Second
+	pingPeriod     = (pongWait * 9) / 10
+	maxMessageSize = 65536 // 64KB — sesli mesaj base64 için
 )
 
-// Client — WebSocket ile bağlı bir kullanıcı
-// Laravel'deki "presence channel member" gibi düşün
 type Client struct {
 	hub      *Hub
 	conn     *websocket.Conn
-	send     chan []byte // Mesaj kuyruğu — Laravel'deki Queue gibi
+	send     chan []byte
 	Username string
 	Room     string
 	db       *gorm.DB
 }
 
-// Mesaj yapısı — Laravel'deki Event class karşılığı
-// Laravel: class MessageSent implements ShouldBroadcast { ... }
+// Tüm event tipleri tek struct'ta
 type Message struct {
-	Type     string `json:"type"`     // "message", "join", "leave"
-	Username string `json:"username"`
-	Content  string `json:"content"`
-	Room     string `json:"room"`
-	Time     string `json:"time"`
+	Type       string  `json:"type"`                  // message, join, leave, typing, stop_typing, read, delete, media, voice, reply, reaction
+	Username   string  `json:"username"`
+	Content    string  `json:"content"`
+	Room       string  `json:"room"`
+	Time       string  `json:"time"`
+	MessageID  uint    `json:"message_id,omitempty"`   // delete, read, reaction için
+	MediaURL   *string `json:"media_url,omitempty"`
+	MediaType  *string `json:"media_type,omitempty"`
+	IsRead     bool    `json:"is_read,omitempty"`
+	ReplyToID  *uint   `json:"reply_to_id,omitempty"`  // reply için
+	ReplyText  string  `json:"reply_text,omitempty"`   // reply preview
+	ReplyUser  string  `json:"reply_user,omitempty"`   // reply kimin mesajı
+	Emoji      string  `json:"emoji,omitempty"`        // reaction için
+	VoiceData  string  `json:"voice_data,omitempty"`   // sesli mesaj base64
 }
 
-// ReadPump — Client'tan gelen mesajları okur
-// Laravel'de bu Pusher/Soketi tarafından yapılır, biz görmeyiz
-// Go'da her client için ayrı bir goroutine çalışır
 func (c *Client) ReadPump() {
 	defer func() {
 		c.hub.unregister <- c
 		c.conn.Close()
-		// Kullanıcıyı offline yap
 		if c.db != nil {
 			SetUserOffline(c.db, c.Username)
 		}
@@ -79,21 +74,16 @@ func (c *Client) ReadPump() {
 		msg.Room = c.Room
 		msg.Time = time.Now().Format("15:04:05")
 
-		// Hub'a gönder — Laravel'deki broadcast(new MessageSent($msg))
 		data, _ := json.Marshal(msg)
+
 		c.hub.broadcast <- &BroadcastMessage{
-			room:     c.Room,
-			data:     data,
-			msgType:  msg.Type,
-			username: msg.Username,
-			content:  msg.Content,
+			room:      c.Room,
+			data:      data,
+			msg:       msg,
 		}
 	}
 }
 
-// WritePump — Client'a mesaj yazar
-// Go'da her client'ın ayrı bir yazma goroutine'i var
-// Laravel'de Pusher bunu halleder
 func (c *Client) WritePump() {
 	ticker := time.NewTicker(pingPeriod)
 	defer func() {
@@ -106,14 +96,12 @@ func (c *Client) WritePump() {
 		case message, ok := <-c.send:
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if !ok {
-				// Hub kapattı
 				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
 			c.conn.WriteMessage(websocket.TextMessage, message)
 
 		case <-ticker.C:
-			// Ping gönder — bağlantı hala açık mı kontrol et
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
@@ -122,13 +110,10 @@ func (c *Client) WritePump() {
 	}
 }
 
-// BroadcastMessage — Hangi odaya hangi mesaj gidecek
 type BroadcastMessage struct {
-	room     string
-	data     []byte
-	msgType  string
-	username string
-	content  string
+	room string
+	data []byte
+	msg  Message
 }
 
 func NewMessage(msgType, username, content, room string) []byte {
